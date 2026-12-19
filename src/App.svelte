@@ -1042,6 +1042,8 @@
             edgeStyle,
             customMarkerColor: arrow.color,
             isArrow: true,
+            // Arrows attach to node centres: their handles are not column handles
+            centerHandles: true,
           },
         };
       });
