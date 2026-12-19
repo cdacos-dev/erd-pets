@@ -29,6 +29,15 @@ npm run dev
 4. Click **Save** (or `Cmd+S`) to persist positions
 5. Click **Refresh** (or `Cmd+R`) to reload the SQL file after schema changes
 
+## Views
+
+`CREATE VIEW` and `CREATE MATERIALIZED VIEW` statements are shown as nodes with a dashed
+border and a VIEW badge, with a dotted edge to each table or view their query reads.
+Their columns are the query's output columns, named as PostgreSQL names them; a column's
+type is shown when it is certain (a plain column of a table in the same file, or an
+explicit cast), and left blank otherwise. Views have no keys, so their columns can't take
+part in relationships.
+
 ## Share links
 
 Click **Share** to copy a self-contained link to the clipboard. The entire

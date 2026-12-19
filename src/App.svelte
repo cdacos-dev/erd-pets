@@ -55,6 +55,8 @@
     saveNewDiagramFile,
     isFileSystemAccessSupported,
   } from './lib/fileManager.js';
+  import { isView, relationNoun, describeRelationCounts } from './lib/relations.js';
+  import { buildViewDependencyEdges, getCenterHandles } from './lib/viewEdges.js';
   import { parsePostgresSQL, generateForeignKeySql, removeForeignKeyStatement, addPrimaryKeyColumn, removePrimaryKeyColumn, findOrphanedAlterTables, removeOrphanedAlterTables } from './lib/parser/postgres.js';
   import {
     parseDiagramFile,
@@ -483,6 +485,9 @@
     event.preventDefault();
     closeContextMenu();
 
+    // A view dependency comes from the view's query: there is nothing to edit on the edge
+    if (edge.data?.isViewDependency) return;
+
     const isArrow = edge.data?.isArrow === true;
     const sourceTable = edge.source;
     const targetTable = edge.target;
@@ -556,6 +561,12 @@
    */
   function completeLinking(tableName, columnName) {
     if (!linkingState) return;
+
+    const target = parseResult?.tables.find((t) => t.qualifiedName === tableName);
+    if (isView(target)) {
+      showToast(`A foreign key cannot reference a ${relationNoun(target)}.`, 'error');
+      return;
+    }
 
     // Pre-fill the dialog
     prefilledSourceTable = linkingState.sourceTable;
@@ -665,7 +676,7 @@
     // Re-render to show new edge
     if (parseResult) {
       const existingPositions = getNodePositions();
-      convertToFlowWithDiagram(updatedDiagrams[diagramIndex], parseResult.tables, parseResult.foreignKeys, existingPositions);
+      convertToFlowWithDiagram(updatedDiagrams[diagramIndex], parseResult, existingPositions);
     }
 
     showToast('Arrow created.', 'success');
@@ -730,7 +741,7 @@
     // Re-render to remove edge
     if (parseResult) {
       const existingPositions = getNodePositions();
-      convertToFlowWithDiagram(updatedDiagrams[diagramIndex], parseResult.tables, parseResult.foreignKeys, existingPositions);
+      convertToFlowWithDiagram(updatedDiagrams[diagramIndex], parseResult, existingPositions);
     }
 
     showToast('Arrow deleted.', 'success');
@@ -798,19 +809,18 @@
     const existingPositions = getNodePositions();
     convertToFlowWithDiagram(
       updatedDiagrams[diagramIndex],
-      parseResult.tables,
-      parseResult.foreignKeys,
+      parseResult,
       existingPositions
     );
   }
 
   /**
-   * Convert parsed tables and foreign keys to Svelte Flow nodes and edges.
-   * Used when no @erd-pets block exists (shows all tables in grid layout).
-   * @param {import('./lib/parser/types.js').Table[]} tables
-   * @param {import('./lib/parser/types.js').ForeignKey[]} foreignKeys
+   * Convert parsed tables, views and foreign keys to Svelte Flow nodes and edges.
+   * Used when no @erd-pets block exists (shows all relations in grid layout).
+   * @param {import('./lib/parser/types.js').ParseResult} result
    */
-  function convertToFlow(tables, foreignKeys) {
+  function convertToFlow(result) {
+    const { tables, foreignKeys } = result;
     // Create a set of FK source columns for marking
     const fkColumns = new Set(
       foreignKeys.map((fk) => `${fk.sourceTable}.${fk.sourceColumn}`)
@@ -837,6 +847,7 @@
         position,
         data: {
           label: table.qualifiedName,
+          kind: table.kind ?? 'table',
           columns: table.columns.map((col) => ({
             name: col.name,
             type: col.type,
@@ -870,17 +881,20 @@
       });
 
     nodes = newNodes;
-    edges = newEdges;
+    edges = [
+      ...newEdges,
+      ...buildViewDependencyEdges(result.viewDependencies ?? [], positionMap, { markerColor, edgeStyle }),
+    ];
   }
 
   /**
    * Convert using diagram positions from diagram file.
    * @param {import('./lib/parser/types.js').DiagramDefinition} diagram
-   * @param {import('./lib/parser/types.js').Table[]} tables
-   * @param {import('./lib/parser/types.js').ForeignKey[]} foreignKeys
+   * @param {import('./lib/parser/types.js').ParseResult} result
    * @param {Map<string, {x: number, y: number}>} [existingPositions]
    */
-  function convertToFlowWithDiagram(diagram, tables, foreignKeys, existingPositions) {
+  function convertToFlowWithDiagram(diagram, result, existingPositions) {
+    const { tables, foreignKeys } = result;
     const { resolved, errors } = resolveDiagramTables(diagram, tables, existingPositions);
 
     // Show resolution errors
@@ -910,6 +924,7 @@
         position: { x: pos.x, y: pos.y },
         data: {
           label: pos.qualifiedName,
+          kind: table?.kind ?? 'table',
           color: pos.color,
           columns: table?.columns.map((col) => ({
             name: col.name,
@@ -961,6 +976,9 @@
         };
       })
       .filter((edge) => edge !== null);
+
+    // Views to the relations they read, both on this diagram
+    const viewEdges = buildViewDependencyEdges(result.viewDependencies ?? [], positionMap, { markerColor, edgeStyle });
 
     // Build note nodes from diagram notes
     const diagramNotes = diagram.notes ?? [];
@@ -1029,7 +1047,7 @@
       });
 
     nodes = [...newNodes, ...noteNodes];
-    edges = [...newEdges, ...arrowEdges];
+    edges = [...newEdges, ...viewEdges, ...arrowEdges];
   }
 
   /**
@@ -1048,6 +1066,9 @@
     edges = edges.map((edge) => {
       const sourcePos = positionMap.get(edge.source);
       const targetPos = positionMap.get(edge.target);
+      if (sourcePos && targetPos && edge.data?.centerHandles) {
+        return { ...edge, ...getCenterHandles(sourcePos, targetPos) };
+      }
       if (!sourcePos || !targetPos || !edge.data?.sourceColumn || !edge.data?.targetColumn) {
         return edge;
       }
@@ -1070,7 +1091,7 @@
     selectedDiagramId = newDiagramId;
     const diagram = diagramFile.diagrams.find((d) => d.id === newDiagramId);
     if (diagram) {
-      convertToFlowWithDiagram(diagram, parseResult.tables, parseResult.foreignKeys);
+      convertToFlowWithDiagram(diagram, parseResult);
     }
   }
 
@@ -1115,7 +1136,7 @@
 
     // Select the new diagram
     selectedDiagramId = id;
-    convertToFlowWithDiagram(newDiagram, parseResult.tables, parseResult.foreignKeys);
+    convertToFlowWithDiagram(newDiagram, parseResult);
 
     showToast(`Created diagram "${title}".`, 'success');
   }
@@ -1168,7 +1189,7 @@
     // Select first remaining diagram
     selectedDiagramId = updatedDiagrams[0].id;
     const diagram = updatedDiagrams[0];
-    convertToFlowWithDiagram(diagram, parseResult.tables, parseResult.foreignKeys);
+    convertToFlowWithDiagram(diagram, parseResult);
 
     showDiagramSettingsDialog = false;
     showToast('Diagram deleted.', 'success');
@@ -1195,8 +1216,7 @@
     const existingPositions = getNodePositions();
     convertToFlowWithDiagram(
       updatedDiagrams[diagramIndex],
-      parseResult.tables,
-      parseResult.foreignKeys,
+      parseResult,
       existingPositions
     );
   }
@@ -1246,18 +1266,18 @@
     if (selectedDiagramId) {
       const diagram = parsedDiagram.diagrams.find((d) => d.id === selectedDiagramId);
       if (diagram) {
-        convertToFlowWithDiagram(diagram, newParseResult.tables, newParseResult.foreignKeys);
+        convertToFlowWithDiagram(diagram, newParseResult);
       }
     } else {
-      convertToFlow(newParseResult.tables, newParseResult.foreignKeys);
+      convertToFlow(newParseResult);
     }
 
     await rememberProject(dHandle, sHandle, dFile.name, sFile.name);
 
     if (newParseResult.tables.length === 0) {
-      showToast('No tables found in the SQL file.', 'info');
+      showToast('No tables or views found in the SQL file.', 'info');
     } else if (!options.silent) {
-      showToast(`Loaded ${newParseResult.tables.length} tables.`, 'success');
+      showToast(`Loaded ${describeRelationCounts(newParseResult.tables)}.`, 'success');
     }
     return true;
   }
@@ -1338,16 +1358,16 @@
     if (selectedDiagramId) {
       const d = parsedDiagram.diagrams.find((x) => x.id === selectedDiagramId);
       if (d) {
-        convertToFlowWithDiagram(d, newParseResult.tables, newParseResult.foreignKeys);
+        convertToFlowWithDiagram(d, newParseResult);
       }
     } else {
-      convertToFlow(newParseResult.tables, newParseResult.foreignKeys);
+      convertToFlow(newParseResult);
     }
 
     if (newParseResult.tables.length === 0) {
-      showToast('No tables found in the shared diagram.', 'info');
+      showToast('No tables or views found in the shared diagram.', 'info');
     } else {
-      showToast(`Opened shared diagram (${newParseResult.tables.length} tables).`, 'success');
+      showToast(`Opened shared diagram (${describeRelationCounts(newParseResult.tables)}).`, 'success');
     }
   }
 
@@ -1552,7 +1572,7 @@
       }
 
       if (newParseResult.tables.length === 0) {
-        showToast('No tables found in the SQL file.', 'error');
+        showToast('No tables or views found in the SQL file.', 'error');
         return;
       }
 
@@ -1577,12 +1597,12 @@
 
       // Step 6: Render diagram
       const diagram = diagramFile.diagrams[0];
-      convertToFlowWithDiagram(diagram, parseResult.tables, parseResult.foreignKeys);
+      convertToFlowWithDiagram(diagram, parseResult);
 
       // Step 7: Record as a recent project and update the bookmarkable URL
       await rememberProject(newDiagramHandle, newSqlHandle, newDiagramHandle.name, sqlFile.name);
 
-      showToast(`Created new diagram with ${parseResult.tables.length} tables.`, 'success');
+      showToast(`Created new diagram with ${describeRelationCounts(parseResult.tables)}.`, 'success');
     } catch (err) {
       // User cancelled the picker - not an error
       if (err.name === 'AbortError') {
@@ -1792,12 +1812,11 @@
         if (diagram) {
           convertToFlowWithDiagram(
             diagram,
-            parseResult.tables,
-            parseResult.foreignKeys
+            parseResult
           );
         }
       } else {
-        convertToFlow(parseResult.tables, parseResult.foreignKeys);
+        convertToFlow(parseResult);
       }
 
       showToast('Diagram reloaded.', 'success');
@@ -1843,7 +1862,7 @@
         // Edit mode: replace existing CREATE TABLE statement
         const extracted = extractTableDdl(editingTableName);
         if (!extracted) {
-          showToast(`Could not find CREATE TABLE for "${editingTableName}".`, 'error');
+          showToast(`Could not find the CREATE statement for "${editingTableName}".`, 'error');
           return;
         }
 
@@ -1907,7 +1926,7 @@
         const diagram = diagramFile.diagrams.find((d) => d.id === selectedDiagramId);
         if (diagram) {
           const existingPositions = getNodePositions();
-          convertToFlowWithDiagram(diagram, parseResult.tables, parseResult.foreignKeys, existingPositions);
+          convertToFlowWithDiagram(diagram, parseResult, existingPositions);
         }
       }
 
@@ -1933,7 +1952,7 @@
    */
   function handleCreateRelationship() {
     if (!requireSqlHandle()) return;
-    if (!parseResult || parseResult.tables.length === 0) {
+    if (!parseResult || !parseResult.tables.some((t) => !isView(t))) {
       showToast('No tables found. Create tables first.', 'error');
       return;
     }
@@ -1975,7 +1994,7 @@
         const diagram = diagramFile.diagrams.find((d) => d.id === selectedDiagramId);
         if (diagram) {
           const existingPositions = getNodePositions();
-          convertToFlowWithDiagram(diagram, parseResult.tables, parseResult.foreignKeys, existingPositions);
+          convertToFlowWithDiagram(diagram, parseResult, existingPositions);
         }
       }
 
@@ -2015,7 +2034,7 @@
         const diagram = diagramFile.diagrams.find((d) => d.id === selectedDiagramId);
         if (diagram) {
           const existingPositions = getNodePositions();
-          convertToFlowWithDiagram(diagram, parseResult.tables, parseResult.foreignKeys, existingPositions);
+          convertToFlowWithDiagram(diagram, parseResult, existingPositions);
         }
       }
 
@@ -2059,7 +2078,7 @@
         const diagram = diagramFile.diagrams.find((d) => d.id === selectedDiagramId);
         if (diagram) {
           const existingPositions = getNodePositions();
-          convertToFlowWithDiagram(diagram, parseResult.tables, parseResult.foreignKeys, existingPositions);
+          convertToFlowWithDiagram(diagram, parseResult, existingPositions);
         }
       }
 
@@ -2170,10 +2189,26 @@
     const existingPositions = getNodePositions();
     convertToFlowWithDiagram(
       updatedDiagrams[diagramIndex],
-      parseResult.tables,
-      parseResult.foreignKeys,
+      parseResult,
       existingPositions
     );
+  }
+
+  /**
+   * "table", "view" or "materialized view" for a relation on the canvas.
+   * @param {string} qualifiedName
+   * @returns {string}
+   */
+  function relationNounFor(qualifiedName) {
+    return relationNoun(parseResult?.tables.find((t) => t.qualifiedName === qualifiedName));
+  }
+
+  /**
+   * @param {string} text
+   * @returns {string}
+   */
+  function capitalize(text) {
+    return text.replace(/\b\w/g, (c) => c.toUpperCase());
   }
 
   /**
@@ -2182,6 +2217,17 @@
    * @returns {{ sql: string, start: number, end: number } | null}
    */
   function extractTableDdl(qualifiedName) {
+    // A view's statement range comes from the parser (its body has no closing paren to find)
+    const relation = parseResult?.tables.find((t) => t.qualifiedName === qualifiedName);
+    if (isView(relation)) {
+      const range = relation?.sourceRange;
+      if (!range) return null;
+      const sql = sqlContent.slice(range.start, range.end);
+      // Guard against a parse result that is out of step with the SQL text
+      if (!/^CREATE\b/i.test(sql)) return null;
+      return { sql: sql.trim(), start: range.start, end: range.end };
+    }
+
     const [schema, tableName] = qualifiedName.split('.');
 
     // Build pattern to match CREATE TABLE with this name
@@ -2234,7 +2280,7 @@
 
     const extracted = extractTableDdl(qualifiedName);
     if (!extracted) {
-      showToast(`Could not find CREATE TABLE for "${qualifiedName}".`, 'error');
+      showToast(`Could not find the CREATE statement for "${qualifiedName}".`, 'error');
       return;
     }
 
@@ -2315,12 +2361,13 @@
       // Find the CREATE TABLE statement
       const createTable = extractTableDdl(tableToDelete);
       if (!createTable) {
-        showToast(`Could not find CREATE TABLE for "${tableToDelete}".`, 'error');
+        showToast(`Could not find the CREATE statement for "${tableToDelete}".`, 'error');
         return;
       }
 
-      // Find related ALTER TABLE statements
-      const alterTables = findRelatedAlterTables(tableToDelete);
+      // Find related ALTER TABLE statements (none for a view: no foreign key can reference one)
+      const droppingView = isView(parseResult?.tables.find((t) => t.qualifiedName === tableToDelete));
+      const alterTables = droppingView ? [] : findRelatedAlterTables(tableToDelete);
 
       // Collect all ranges to remove, sorted by position descending
       // (so we can remove from end to start without shifting positions)
@@ -2374,7 +2421,7 @@
         const diagram = diagramFile.diagrams.find((d) => d.id === selectedDiagramId);
         if (diagram) {
           const existingPositions = getNodePositions();
-          convertToFlowWithDiagram(diagram, parseResult.tables, parseResult.foreignKeys, existingPositions);
+          convertToFlowWithDiagram(diagram, parseResult, existingPositions);
         }
       }
 
@@ -2389,7 +2436,7 @@
       editingTableName = '';
       editingTableSql = '';
     } catch (err) {
-      showToast(err.message || 'Failed to drop table.', 'error');
+      showToast(err.message || 'Failed to drop.', 'error');
     }
   }
 
@@ -2928,6 +2975,7 @@
     tableNames={contextMenu.tableNames}
     currentColor={getTableColor(contextMenu.tableNames)}
     onColorChange={(color) => handleTableColorChange(contextMenu.tableNames, color)}
+    relationNoun={contextMenu.tableNames.length === 1 ? relationNounFor(contextMenu.tableNames[0]) : 'table'}
     onEditDdl={handleShowTableSql}
     onDropTable={handleDropTableRequest}
     onCreateArrow={startArrowLinking}
@@ -3006,9 +3054,11 @@
 
 <ConfirmDialog
   open={showDropTableConfirm}
-  title="Drop Table"
-  message={`This will permanently remove "${tableToDelete}" and any foreign key constraints referencing it from the SQL file. This cannot be undone.`}
-  confirmLabel="Drop Table"
+  title={`Drop ${capitalize(relationNounFor(tableToDelete))}`}
+  message={relationNounFor(tableToDelete) === 'table'
+    ? `This will permanently remove "${tableToDelete}" and any foreign key constraints referencing it from the SQL file. This cannot be undone.`
+    : `This will permanently remove the ${relationNounFor(tableToDelete)} "${tableToDelete}" from the SQL file. Views that read from it are left as they are. This cannot be undone.`}
+  confirmLabel={`Drop ${capitalize(relationNounFor(tableToDelete))}`}
   onConfirm={applyDropTable}
   onCancel={cancelDropTable}
 />
@@ -3027,6 +3077,7 @@
   open={showCreateTableDialog}
   initialSql={editingTableSql}
   editingTable={editingTableName}
+  relationNoun={editingTableName ? relationNounFor(editingTableName) : 'table'}
   onSubmit={handleCreateTableSubmit}
   onDropTable={handleDropTableRequest}
   onCancel={() => {
@@ -3038,7 +3089,7 @@
 
 <CreateRelationshipDialog
   open={showCreateRelationshipDialog}
-  tables={parseResult?.tables ?? []}
+  tables={(parseResult?.tables ?? []).filter((t) => !isView(t))}
   initialSourceTable={prefilledSourceTable}
   initialSourceColumn={prefilledSourceColumn}
   initialTargetTable={prefilledTargetTable}

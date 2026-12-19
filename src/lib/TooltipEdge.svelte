@@ -98,14 +98,25 @@
       class="tooltip-container"
     >
       <div class="tooltip">
-        <div class="tooltip-row">
-          <span class="label">From:</span>
-          <span class="value">{source}.{data?.sourceColumn}</span>
-        </div>
-        <div class="tooltip-row">
-          <span class="label">To:</span>
-          <span class="value">{target}.{data?.targetColumn}</span>
-        </div>
+        {#if data?.isViewDependency}
+          <div class="tooltip-row">
+            <span class="label">View:</span>
+            <span class="value">{source}</span>
+          </div>
+          <div class="tooltip-row">
+            <span class="label">Reads:</span>
+            <span class="value">{target}</span>
+          </div>
+        {:else}
+          <div class="tooltip-row">
+            <span class="label">From:</span>
+            <span class="value">{source}.{data?.sourceColumn}</span>
+          </div>
+          <div class="tooltip-row">
+            <span class="label">To:</span>
+            <span class="value">{target}.{data?.targetColumn}</span>
+          </div>
+        {/if}
       </div>
     </foreignObject>
   {/if}

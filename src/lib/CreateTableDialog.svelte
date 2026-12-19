@@ -7,6 +7,7 @@
    *   open: boolean,
    *   initialSql?: string,
    *   editingTable?: string,
+   *   relationNoun?: string,
    *   onSubmit: (sql: string) => void,
    *   onDropTable?: (tableName: string) => void,
    *   onCancel: () => void
@@ -16,6 +17,7 @@
     open = false,
     initialSql = '',
     editingTable = '',
+    relationNoun = 'table',
     onSubmit,
     onDropTable,
     onCancel,
@@ -28,6 +30,7 @@
   let isEditing = $derived(!!editingTable);
   let title = $derived(isEditing ? `Edit ${editingTable}` : 'Create Table');
   let submitLabel = $derived(isEditing ? 'Save' : 'Create');
+  let dropLabel = $derived(`Drop ${relationNoun.replace(/\b\w/g, (c) => c.toUpperCase())}`);
 
   // Initialize with initialSql or template and focus when dialog opens
   $effect(() => {
@@ -116,7 +119,7 @@
         <div class="actions">
           {#if isEditing && onDropTable}
             <button type="button" class="danger" onclick={() => onDropTable(editingTable)}>
-              Drop Table
+              {dropLabel}
             </button>
           {/if}
           <div class="actions-right">

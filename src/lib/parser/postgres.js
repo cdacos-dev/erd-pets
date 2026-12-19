@@ -1,5 +1,7 @@
 /** @import { Table, Column, ForeignKey, ParseError, ParseResult, OrphanedAlterTable } from './types.js' */
+/** @import { PendingView } from './views.js' */
 import { tokenize, TokenStream } from './tokenizer.js';
+import { tryParseCreateView, analyzeViews } from './views.js';
 
 /**
  * Keywords that signal the end of a column type definition
@@ -38,13 +40,15 @@ export function parsePostgresSQL(sql) {
 	const errors = [];
 	/** @type {Map<string, Table>} */
 	const tableMap = new Map();
+	/** @type {PendingView[]} */
+	const views = [];
 
-	// Pass 1: Find CREATE TABLE statements
+	// Pass 1: Find CREATE TABLE and CREATE VIEW statements
 	while (!stream.isEOF()) {
 		try {
 			if (stream.is('KEYWORD', 'CREATE')) {
 				const saved = stream.save();
-				stream.next(); // consume CREATE
+				const createToken = stream.next(); // consume CREATE
 
 				if (stream.is('KEYWORD', 'TABLE')) {
 					stream.next(); // consume TABLE
@@ -62,8 +66,13 @@ export function parsePostgresSQL(sql) {
 						tableMap.set(table.qualifiedName, table);
 					}
 				} else {
-					stream.restore(saved);
-					stream.next();
+					const view = tryParseCreateView(stream, createToken, errors);
+					if (view) {
+						addView(view, views, tables);
+					} else {
+						stream.restore(saved);
+						stream.next();
+					}
 				}
 			} else if (stream.is('KEYWORD', 'ALTER')) {
 				const saved = stream.save();
@@ -103,7 +112,32 @@ export function parsePostgresSQL(sql) {
 		}
 	}
 
-	return { tables, foreignKeys, errors };
+	// Pass 2: views' columns and dependencies, now that every table is known
+	const viewDependencies = analyzeViews(views, tableMap, errors);
+
+	return { tables, foreignKeys, viewDependencies, errors };
+}
+
+/**
+ * Record a parsed view. A later definition of the same view (CREATE OR REPLACE)
+ * replaces the earlier one in place, as it would in the database.
+ * @param {PendingView} view
+ * @param {PendingView[]} views
+ * @param {Table[]} tables
+ */
+function addView(view, views, tables) {
+	const qualifiedName = view.table.qualifiedName;
+	const previous = views.findIndex((v) => v.table.qualifiedName === qualifiedName);
+	if (previous === -1) {
+		views.push(view);
+		tables.push(view.table);
+		return;
+	}
+	const tableIndex = tables.indexOf(views[previous].table);
+	views[previous] = view;
+	if (tableIndex !== -1) {
+		tables[tableIndex] = view.table;
+	}
 }
 
 /**
@@ -201,7 +235,8 @@ function parseCreateTable(stream, foreignKeys, tableMap, errors) {
 		schema,
 		name,
 		qualifiedName,
-		columns
+		columns,
+		kind: 'table'
 	};
 }
 

@@ -44,3 +44,18 @@ CREATE TABLE contract.contract_notes (
 
 alter table contract.contract_items
     add foreign key (contract_id) references contract.contracts(id);
+
+-- Views are shown as nodes with a VIEW badge, and a dotted edge to each relation they read
+CREATE VIEW public.post_summary AS
+SELECT p.id, p.title, u.name AS author, count(c.id) AS comment_count
+FROM public.posts p
+JOIN public.users u ON u.id = p.user_id
+LEFT JOIN public.comments c ON c.post_id = p.id
+GROUP BY p.id, p.title, u.name;
+
+CREATE MATERIALIZED VIEW contract.contract_totals AS
+SELECT c.id AS contract_id, c.name, sum(i.amount) AS total
+FROM contract.contracts c
+JOIN contract.contract_items i ON i.contract_id = c.id
+GROUP BY c.id, c.name
+WITH NO DATA;

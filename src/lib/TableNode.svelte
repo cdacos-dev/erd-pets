@@ -1,7 +1,11 @@
 <script>
   import { Handle, Position } from '@xyflow/svelte';
+  import TableNodeHeader from './TableNodeHeader.svelte';
 
   let { data } = $props();
+
+  // Views have no keys: their columns take no part in relationship editing
+  let isView = $derived(data.kind === 'view' || data.kind === 'materialized_view');
 
   // Layout constants (must match CSS)
   const HEADER_HEIGHT = 29; // 6px padding * 2 + ~17px text
@@ -25,9 +29,6 @@
     const columnsHeight = data.columns.length * COLUMN_HEIGHT;
     return HEADER_HEIGHT + COLUMNS_TOP_PADDING + columnsHeight / 2;
   }
-
-  // Build header style with optional custom color
-  let headerStyle = $derived(data.color ? `background-color: ${data.color};` : '');
 </script>
 
 <!-- Per-column handles on left and right edges -->
@@ -88,6 +89,7 @@
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
   class="table-node"
+  class:view-node={isView}
   class:arrow-linking-target={data.isArrowLinking}
   onclick={(e) => {
     if (data.isArrowLinking) {
@@ -96,21 +98,22 @@
     }
   }}
 >
-  <div class="table-header" style={headerStyle}>{data.label}</div>
+  <TableNodeHeader label={data.label} kind={data.kind} color={data.color} />
   <div class="table-columns">
     {#each data.columns as column}
       <!-- svelte-ignore a11y_click_events_have_key_events -->
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <div
         class="column"
-        class:linking-target={data.isLinking}
+        class:linking-target={data.isLinking && !isView}
         oncontextmenu={(e) => {
           e.preventDefault();
           e.stopPropagation();
+          if (isView) return;
           data.onColumnContextMenu?.(e, data.label, column.name, column.isPrimaryKey);
         }}
         onclick={(e) => {
-          if (data.isLinking) {
+          if (data.isLinking && !isView) {
             e.stopPropagation();
             data.onColumnClick?.(data.label, column.name);
           }
@@ -142,12 +145,8 @@
     box-shadow: var(--shadow-sm);
   }
 
-  .table-header {
-    background: var(--color-table-header-bg);
-    color: var(--color-table-header-text);
-    padding: 6px 10px;
-    font-weight: 600;
-    border-radius: 2px 2px 0 0;
+  .table-node.view-node {
+    border-style: dashed;
   }
 
   .table-columns {
