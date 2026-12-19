@@ -20,6 +20,7 @@
 ## Key Modules
 - `src/lib/parser/diagram.js` - Parse/serialize diagram files, wildcard expansion
 - `src/lib/parser/postgres.js` - SQL parsing (tables, columns, foreign keys)
+- `src/lib/parser/views.js` - CREATE [MATERIALIZED] VIEW: output columns and the relations each view reads
 - `src/lib/parser/types.js` - JSDoc type definitions
 - `src/lib/fileManager.js` - File System Access API wrappers
 - `src/App.svelte` - Main app state, flow conversion, keyboard shortcuts

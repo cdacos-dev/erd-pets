@@ -6,11 +6,25 @@
  */
 
 /**
+ * @typedef {'table' | 'view' | 'materialized_view'} RelationKind
+ */
+
+/**
+ * A relation shown as a node: a table, a view or a materialized view.
  * @typedef {Object} Table
  * @property {string} schema
  * @property {string} name
  * @property {string} qualifiedName - "schema.name"
- * @property {Column[]} columns
+ * @property {Column[]} columns - For a view, its output columns; a type is '' when it cannot be derived
+ * @property {RelationKind} [kind] - Absent means 'table'
+ * @property {{ start: number, end: number }} [sourceRange] - Offsets of a view's whole CREATE statement in the SQL text
+ */
+
+/**
+ * A view reading from another relation (table or view) defined in the same SQL.
+ * @typedef {Object} ViewDependency
+ * @property {string} view - Qualified name of the view
+ * @property {string} source - Qualified name of a relation the view's query reads from
  */
 
 /**
@@ -30,8 +44,9 @@
 
 /**
  * @typedef {Object} ParseResult
- * @property {Table[]} tables
+ * @property {Table[]} tables - Tables and views, in source order
  * @property {ForeignKey[]} foreignKeys
+ * @property {ViewDependency[]} viewDependencies
  * @property {ParseError[]} errors
  */
 
@@ -75,6 +90,8 @@
  * @property {string} value
  * @property {number} line
  * @property {number} column
+ * @property {number} start - Offset of the token's first character in the SQL text
+ * @property {number} end - Offset just past the token's last character
  */
 
 // ============================================================================

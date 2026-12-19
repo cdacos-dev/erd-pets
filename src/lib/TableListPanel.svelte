@@ -1,5 +1,6 @@
 <script>
   import { tick } from 'svelte';
+  import { isView, relationNoun } from './relations.js';
 
   /**
    * @typedef {import('./parser/types.js').Table} Table
@@ -49,7 +50,7 @@
     <input
       bind:this={searchInputEl}
       type="text"
-      placeholder="Search tables..."
+      placeholder="Search tables and views..."
       bind:value={searchQuery}
     />
     <button class="new-btn" title="Create new table" onclick={onCreate}>
@@ -62,7 +63,11 @@
     {#each filteredTables as table (table.qualifiedName)}
       {@const isVisible = visibleTables.has(table.qualifiedName)}
       <li>
-        <span class="table-name" title={table.qualifiedName}>{table.qualifiedName}</span>
+        <span
+          class="table-name"
+          class:view={isView(table)}
+          title={isView(table) ? `${table.qualifiedName} (${relationNoun(table)})` : table.qualifiedName}
+        >{table.qualifiedName}</span>
         <div class="table-actions">
           <button
             class="icon-btn"
@@ -200,6 +205,10 @@
     font-family: var(--font-mono);
     font-size: var(--font-size-base);
     color: var(--color-text-primary);
+  }
+
+  .table-name.view {
+    font-style: italic;
   }
 
   .table-actions {

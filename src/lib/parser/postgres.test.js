@@ -1562,3 +1562,11 @@ ALTER TABLE public.users ADD PRIMARY KEY (id);
 		expect(result).not.toMatch(/\n{3,}/);
 	});
 });
+
+describe('CREATE TABLE error recovery', () => {
+	it('does not hang on a column list that starts with a parenthesis', () => {
+		const result = parsePostgresSQL('CREATE TABLE t ( ( id int ) ; CREATE TABLE u (id int);');
+		expect(result.tables.map((t) => t.qualifiedName)).toEqual(['public.t', 'public.u']);
+		expect(result.errors.map((e) => e.message)).toEqual(['Unexpected "(" in CREATE TABLE public.t']);
+	});
+});

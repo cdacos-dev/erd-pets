@@ -4,6 +4,7 @@
    * @property {number} x - X position of menu
    * @property {number} y - Y position of menu
    * @property {string[]} tableNames - Names of the selected tables
+   * @property {string} [relationNoun] - "table", "view" or "materialized view" when one is selected
    * @property {string | undefined} currentColor - Current header color (common color if multiple)
    * @property {(color: string | undefined) => void} onColorChange - Color change callback
    * @property {(tableName: string) => void} onEditDdl - Edit DDL callback
@@ -13,7 +14,9 @@
    */
 
   /** @type {ContextMenuProps} */
-  let { x, y, tableNames, currentColor, onColorChange, onEditDdl, onDropTable, onCreateArrow, onClose } = $props();
+  let { x, y, tableNames, relationNoun = 'table', currentColor, onColorChange, onEditDdl, onDropTable, onCreateArrow, onClose } = $props();
+
+  let dropLabel = $derived(`Drop ${relationNoun.replace(/\b\w/g, (c) => c.toUpperCase())}`);
 
   // Display text for header
   let headerText = $derived(
@@ -170,7 +173,7 @@
       <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
         <path d="M3 4h10M6 4V3a1 1 0 011-1h2a1 1 0 011 1v1M5 4v9a1 1 0 001 1h4a1 1 0 001-1V4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
       </svg>
-      Drop Table
+      {dropLabel}
     </button>
   {/if}
 </div>

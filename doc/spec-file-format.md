@@ -39,7 +39,7 @@ A diagram file references a single SQL schema file and contains one or more diag
 | Field | Type | Required | Notes |
 |-------|------|----------|-------|
 | `id` | string | no | For arrow references |
-| `name` | string | yes | Fully qualified table name or wildcard pattern |
+| `name` | string | yes | Fully qualified table or view name, or a wildcard pattern |
 | `x`, `y` | number | no | Position in pixels; omit for auto-placement |
 | `color` | string | no | Hex color for table header |
 | `visible` | boolean | no | Whether table is visible (default: `true`) |
@@ -51,6 +51,8 @@ Table names support wildcard patterns:
 - `schema.prefix*` — tables starting with prefix
 
 Wildcards expand to matching tables at parse time. Tables matched by wildcards that lack explicit positions are auto-placed. Explicit entries override wildcard matches for the same table.
+
+Views and materialized views (`CREATE [MATERIALIZED] VIEW`) are entries like tables: wildcards match them too, so `*` includes every view. Hide the ones you don't want with `visible: false`.
 
 ### Hiding Tables
 
@@ -158,11 +160,13 @@ Custom arrows connect any two entities (tables or notes) by `id`. These are for 
 
 ## Edge Rendering
 
-Two types of edges are rendered:
+Three types of edges are rendered:
 
 1. **FK edges** — Auto-generated from `FOREIGN KEY` constraints in the SQL schema. Arrow points from FK table toward referenced table. Only rendered when both endpoint tables are present in the diagram.
 
-2. **Custom arrows** — Defined in the `arrows` array. Used for annotations (e.g., note pointing to a table, or indicating a logical relationship not expressed in SQL).
+2. **View dependency edges** — Auto-generated, dotted, from a view to each table or view its query reads (in `FROM`/`JOIN`, CTEs and subqueries). Only rendered when both ends are present in the diagram. `relations` rules do not apply to them.
+
+3. **Custom arrows** — Defined in the `arrows` array. Used for annotations (e.g., note pointing to a table, or indicating a logical relationship not expressed in SQL).
 
 ## File Loading
 

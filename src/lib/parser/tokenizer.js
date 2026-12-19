@@ -107,8 +107,89 @@ export function tokenize(sql) {
 			continue;
 		}
 
+		// Dollar-quoted string: $$...$$ or $tag$...$tag$ (function bodies, DO blocks).
+		// A `$` followed by a digit is a positional parameter, not a quote.
+		if (char === '$') {
+			const tagMatch = /^\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$/.exec(sql.slice(pos, pos + 64));
+			if (tagMatch) {
+				const tag = tagMatch[0];
+				const start = pos;
+				const startLine = line;
+				const startColumn = column;
+				const bodyStart = pos + tag.length;
+				const close = sql.indexOf(tag, bodyStart);
+				const bodyEnd = close === -1 ? sql.length : close;
+				const end = close === -1 ? sql.length : close + tag.length;
+				for (let i = pos; i < end; i++) {
+					if (sql[i] === '\n') {
+						line++;
+						column = 1;
+					} else {
+						column++;
+					}
+				}
+				pos = end;
+				tokens.push({
+					type: 'STRING',
+					value: sql.slice(bodyStart, bodyEnd),
+					line: startLine,
+					column: startColumn,
+					start,
+					end
+				});
+				continue;
+			}
+		}
+
+		// Prefixed string constants: E'...' (backslash escapes), B'...', X'...', N'...'
+		if (/[eEbBxXnN]/.test(char) && sql[pos + 1] === "'" && !/[A-Za-z0-9_$]/.test(sql[pos - 1] ?? '')) {
+			const escapes = char === 'e' || char === 'E';
+			const start = pos;
+			const startLine = line;
+			const startColumn = column;
+			pos += 2;
+			column += 2;
+			let value = '';
+			while (pos < sql.length) {
+				const c = sql[pos];
+				if (escapes && c === '\\' && pos + 1 < sql.length) {
+					value += c + sql[pos + 1];
+					if (sql[pos + 1] === '\n') {
+						line++;
+						column = 1;
+					} else {
+						column += 2;
+					}
+					pos += 2;
+					continue;
+				}
+				if (c === "'") {
+					if (sql[pos + 1] === "'") {
+						value += "'";
+						pos += 2;
+						column += 2;
+						continue;
+					}
+					pos++;
+					column++;
+					break;
+				}
+				if (c === '\n') {
+					line++;
+					column = 1;
+				} else {
+					column++;
+				}
+				value += c;
+				pos++;
+			}
+			tokens.push({ type: 'STRING', value, line: startLine, column: startColumn, start, end: pos });
+			continue;
+		}
+
 		// Quoted identifier
 		if (char === '"') {
+			const start = pos;
 			const startLine = line;
 			const startColumn = column;
 			pos++;
@@ -136,13 +217,16 @@ export function tokenize(sql) {
 				type: 'QUOTED_IDENTIFIER',
 				value,
 				line: startLine,
-				column: startColumn
+				column: startColumn,
+				start,
+				end: pos
 			});
 			continue;
 		}
 
 		// String literal
 		if (char === "'") {
+			const start = pos;
 			const startLine = line;
 			const startColumn = column;
 			pos++;
@@ -170,13 +254,16 @@ export function tokenize(sql) {
 				type: 'STRING',
 				value,
 				line: startLine,
-				column: startColumn
+				column: startColumn,
+				start,
+				end: pos
 			});
 			continue;
 		}
 
 		// Number
 		if (/[0-9]/.test(char)) {
+			const start = pos;
 			const startLine = line;
 			const startColumn = column;
 			let value = '';
@@ -189,17 +276,21 @@ export function tokenize(sql) {
 				type: 'NUMBER',
 				value,
 				line: startLine,
-				column: startColumn
+				column: startColumn,
+				start,
+				end: pos
 			});
 			continue;
 		}
 
 		// Identifier or keyword
 		if (/[a-zA-Z_]/.test(char)) {
+			const start = pos;
 			const startLine = line;
 			const startColumn = column;
 			let value = '';
-			while (pos < sql.length && /[a-zA-Z0-9_]/.test(sql[pos])) {
+			// PostgreSQL allows $ after the first character of an identifier
+			while (pos < sql.length && /[a-zA-Z0-9_$]/.test(sql[pos])) {
 				value += sql[pos];
 				pos++;
 				column++;
@@ -210,7 +301,9 @@ export function tokenize(sql) {
 					type: 'KEYWORD',
 					value: upperValue,
 					line: startLine,
-					column: startColumn
+					column: startColumn,
+					start,
+					end: pos
 				});
 			} else {
 				// Unquoted identifiers fold to lowercase
@@ -218,7 +311,9 @@ export function tokenize(sql) {
 					type: 'IDENTIFIER',
 					value: value.toLowerCase(),
 					line: startLine,
-					column: startColumn
+					column: startColumn,
+					start,
+					end: pos
 				});
 			}
 			continue;
@@ -230,15 +325,18 @@ export function tokenize(sql) {
 				type: 'PUNCTUATION',
 				value: char,
 				line,
-				column
+				column,
+				start: pos,
+				end: pos + 1
 			});
 			pos++;
 			column++;
 			continue;
 		}
 
-		// Operators
-		if ('<>=!+-*/:|'.includes(char)) {
+		// Operators (single characters, plus the common two-character forms)
+		if ('<>=!+-*/:|~@#%^&?'.includes(char)) {
+			const start = pos;
 			const startLine = line;
 			const startColumn = column;
 			let value = char;
@@ -262,7 +360,9 @@ export function tokenize(sql) {
 				type: 'OPERATOR',
 				value,
 				line: startLine,
-				column: startColumn
+				column: startColumn,
+				start,
+				end: pos
 			});
 			continue;
 		}
@@ -276,7 +376,9 @@ export function tokenize(sql) {
 		type: 'EOF',
 		value: '',
 		line,
-		column
+		column,
+		start: sql.length,
+		end: sql.length
 	});
 
 	return tokens;
@@ -303,7 +405,8 @@ export class TokenStream {
 	 * @returns {Token}
 	 */
 	peek() {
-		return this.#tokens[this.#pos];
+		// Past the end (a caller consumed EOF) keep answering EOF rather than undefined
+		return this.#tokens[Math.min(this.#pos, this.#tokens.length - 1)];
 	}
 
 	/**
@@ -324,7 +427,9 @@ export class TokenStream {
 	 * @returns {Token}
 	 */
 	next() {
-		return this.#tokens[this.#pos++];
+		const token = this.peek();
+		this.#pos++;
+		return token;
 	}
 
 	/**
