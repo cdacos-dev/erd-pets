@@ -170,8 +170,8 @@ function parseCreateTable(stream, foreignKeys, tableMap, errors) {
 	/** @type {string[]} */
 	const tableLevelPkColumns = [];
 
-	// Parse columns
-	while (!stream.isEOF() && !stream.is('PUNCTUATION', ')')) {
+	// Parse columns (a column list holds no top-level `;`: one there means the `)` is missing)
+	while (!stream.isEOF() && !stream.is('PUNCTUATION', ')') && !stream.is('PUNCTUATION', ';')) {
 		try {
 			// Check for table-level constraint
 			if (
@@ -199,6 +199,10 @@ function parseCreateTable(stream, foreignKeys, tableMap, errors) {
 				const column = parseColumn(stream, qualifiedName, foreignKeys, tableMap, errors);
 				if (column) {
 					columns.push(column);
+				} else if (!stream.is('PUNCTUATION', ',')) {
+					// Not a column: skip it, or the loop never advances
+					errors.push({ message: `Unexpected "${stream.peek().value}" in CREATE TABLE ${qualifiedName}`, line: stream.line() });
+					skipToColumnEnd(stream);
 				}
 			}
 		} catch (e) {
@@ -685,7 +689,7 @@ function skipToColumnEnd(stream) {
 				} else {
 					break;
 				}
-			} else if (token.value === ',' && parenDepth === 0) {
+			} else if ((token.value === ',' || token.value === ';') && parenDepth === 0) {
 				break;
 			}
 		}
